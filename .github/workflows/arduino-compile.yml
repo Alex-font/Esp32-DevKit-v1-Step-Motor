@@ -33,7 +33,7 @@ jobs:
         run: |
           arduino-cli lib update-index
           arduino-cli lib install "Adafruit GFX Library"
-          arduino-cli lib install "Adafruit ST7789"
+          arduino-cli lib install "Adafruit ST7735 and ST7789 Library"
           arduino-cli lib install "ESP32Servo"
 
       - name: Compile every Arduino sketch
@@ -47,19 +47,33 @@ jobs:
           fi
 
           mkdir -p "$RUNNER_TEMP/arduino-sketches"
+          declare -A compiled_dirs=()
           for source in "${sketches[@]}"; do
-            filename="$(basename "$source")"
+            source_dir="$(realpath "$(dirname "$source")")"
+            if [[ -n "${compiled_dirs[$source_dir]+x}" ]]; then
+              continue
+            fi
+            compiled_dirs[$source_dir]=1
+
+            folder_name="$(basename "$source_dir")"
+            canonical="$source_dir/$folder_name.ino"
+            if [ -f "$canonical" ]; then
+              main_source="$canonical"
+            else
+              main_source="$source"
+            fi
+
+            filename="$(basename "$main_source")"
             sketch_name="${filename%.ino}"
-            source_dir="$(dirname "$source")"
             stage="$RUNNER_TEMP/arduino-sketches/$sketch_name"
             rm -rf "$stage"
             mkdir -p "$stage"
             cp -R "$source_dir/." "$stage/"
-            find "$stage" -maxdepth 1 -type f -name '*.ino' ! -name "$filename" -delete
             if [ "$filename" != "$sketch_name.ino" ]; then
               mv "$stage/$filename" "$stage/$sketch_name.ino"
             fi
-            echo "::group::Compiling $source for $FQBN"
+
+            echo "::group::Compiling $main_source for $FQBN"
             arduino-cli compile --fqbn "$FQBN" "$stage"
             echo "::endgroup::"
           done
