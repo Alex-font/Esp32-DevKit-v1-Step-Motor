@@ -1,0 +1,65 @@
+name: Arduino CLI compile
+
+on:
+  push:
+    branches:
+      - work/arduino-cli-ci
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FQBN: esp32:esp32:esp32
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 platform
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+
+      - name: Install project libraries
+        run: |
+          arduino-cli lib update-index
+          arduino-cli lib install "Adafruit GFX Library"
+          arduino-cli lib install "Adafruit ST7789"
+          arduino-cli lib install "ESP32Servo"
+
+      - name: Compile every Arduino sketch
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' sketches < <(find . -type f -name '*.ino' -not -path './.git/*' -print0 | sort -z)
+          if [ "${#sketches[@]}" -eq 0 ]; then
+            echo "No .ino sketches found; failing rather than reporting a false pass."
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/arduino-sketches"
+          for source in "${sketches[@]}"; do
+            filename="$(basename "$source")"
+            sketch_name="${filename%.ino}"
+            source_dir="$(dirname "$source")"
+            stage="$RUNNER_TEMP/arduino-sketches/$sketch_name"
+            rm -rf "$stage"
+            mkdir -p "$stage"
+            cp -R "$source_dir/." "$stage/"
+            find "$stage" -maxdepth 1 -type f -name '*.ino' ! -name "$filename" -delete
+            if [ "$filename" != "$sketch_name.ino" ]; then
+              mv "$stage/$filename" "$stage/$sketch_name.ino"
+            fi
+            echo "::group::Compiling $source for $FQBN"
+            arduino-cli compile --fqbn "$FQBN" "$stage"
+            echo "::endgroup::"
+          done
